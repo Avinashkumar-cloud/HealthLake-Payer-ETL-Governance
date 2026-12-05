@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: datamind-ai
+    name: healthlake-payer-etl-governance
     env: python
     plan: free
     buildCommand: pip install -r requirements.txt

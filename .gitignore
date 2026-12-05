@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+
+# Databases & local artifacts
+*.db
+*.sqlite
+*.lnk
+.DS_Store
+.env

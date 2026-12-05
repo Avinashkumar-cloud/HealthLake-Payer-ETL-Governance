@@ -1,3 +1,4 @@
+import html
 import io
 from dataclasses import dataclass
 from datetime import datetime
@@ -9,8 +10,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from core.analytics import answer_chat_query, dataset_overview
-from core.auth import authenticate_user, create_user
-from core.db import add_analysis, get_etl_runs, get_user_analyses, init_db
+from core.db import add_analysis, get_etl_runs, init_db
 from core.etl_pipeline import run_medallion_etl
 from core.facets_generator import PAYER_GLOSSARY, generate_facets_payer_dataset
 from core.governance import (
@@ -32,10 +32,15 @@ from core.sttm import (
     generate_technical_spec_markdown,
     get_sttm_df,
 )
+from core.theme import (
+    CERTIVA_LOGO_SVG,
+    apply_certiva_plotly,
+    build_certiva_css,
+    get_palette,
+)
 
 st.set_page_config(
     page_title="HealthLake-Payer-ETL-Governance | Healthcare Payer Data Eng & Governance",
-    page_icon="🏥",
     layout="wide",
 )
 
@@ -143,6 +148,8 @@ def init_state() -> None:
         st.session_state.openai_api_key = ""
     if "ollama_model" not in st.session_state:
         st.session_state.ollama_model = "llama3.1:8b"
+    if "theme_mode" not in st.session_state:
+        st.session_state.theme_mode = "light"
 
 
 def ensure_facets_loaded(n_claims: int = 600) -> None:
@@ -154,164 +161,210 @@ def ensure_facets_loaded(n_claims: int = 600) -> None:
 
 
 def render_global_styles() -> None:
+    st.markdown(build_certiva_css(st.session_state.get("theme_mode", "light")), unsafe_allow_html=True)
+
+
+def render_top_brand_bar(key_prefix: str) -> None:
     st.markdown(
         """
-        <style>
-        .stApp {
-            background: radial-gradient(circle at top left, #0f172a, #020617 48%);
-        }
-        .hero-card {
-            padding: 2rem;
-            border-radius: 20px;
-            background: linear-gradient(125deg, rgba(14,165,233,.28), rgba(124,58,237,.32));
-            border: 1px solid rgba(255,255,255,0.16);
-            color: white;
-            margin-bottom: 1.2rem;
-        }
-        .hero-title {
-            font-size: 2.25rem;
-            font-weight: 800;
-            margin-bottom: 0.4rem;
-        }
-        .hero-subtitle {
-            color: #dce3ea;
-            font-size: 1.02rem;
-            line-height: 1.45;
-        }
-        .glass-card {
-            border-radius: 14px;
-            padding: 1rem;
-            background: rgba(255,255,255,0.04);
-            border: 1px solid rgba(255,255,255,0.12);
-            margin-bottom: 0.6rem;
-        }
-        </style>
+        <div class="cv-strip">
+            <span class="cv-strip-badge"><span class="cv-strip-dot"></span>HEALTHLAKE ENTERPRISE</span>
+            <span>Trizetto Facets Medallion ETL &bull; Bronze &rarr; Silver &rarr; Gold &bull; STTM &amp; DuckDB Governance</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    nav_l, nav_r = st.columns([5, 1.3], vertical_alignment="center")
+    with nav_l:
+        st.markdown(
+            f"""
+            <div class="cv-navbar">
+                <div class="cv-brand-wrap">
+                    {CERTIVA_LOGO_SVG}
+                    <span class="cv-brand-title">HealthLake</span>
+                    <span class="cv-brand-pill">Payer ETL &amp; Governance</span>
+                </div>
+                <span style="font-size:12.5px;font-weight:600;color:var(--cv-text-muted);">
+                    Facets &bull; Medallion &bull; STTM &bull; DQ
+                </span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with nav_r:
+        is_dark = st.session_state.get("theme_mode", "light") == "dark"
+        label = "Light Mode" if is_dark else "Dark Mode"
+        if st.button(label, key=f"{key_prefix}_theme_toggle", use_container_width=True):
+            st.session_state.theme_mode = "light" if is_dark else "dark"
+            st.rerun()
+
+
+def render_page_banner(breadcrumb: str, badge: str, title: str, subtitle: str) -> None:
+    st.markdown(
+        f"""
+        <div class="cv-page-banner">
+            <div class="cv-breadcrumb">HealthLake Studio / <span>{breadcrumb}</span></div>
+            <div class="cv-banner-badge">{badge}</div>
+            <div class="cv-page-title">{title}</div>
+            <p class="cv-page-sub">{subtitle}</p>
+        </div>
         """,
         unsafe_allow_html=True,
     )
 
 
-def enter_demo_workspace() -> None:
-    st.session_state.current_user = {
+def render_feature_card(num: str, pill: str, title: str, desc: str, tags: List[str]) -> None:
+    tag_html = "".join(f'<span class="cv-feat-tag">{tag}</span>' for tag in tags)
+    st.markdown(
+        f"""
+        <div class="cv-feat-card">
+            <div class="cv-feat-top">
+                <span class="cv-feat-num">{num}</span>
+                <span class="cv-feat-pill">{pill}</span>
+            </div>
+            <div class="cv-feat-title">{title}</div>
+            <div class="cv-feat-desc">{desc}</div>
+            <div class="cv-feat-tags">{tag_html}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def init_workspace_session() -> Dict:
+    user = {
         "id": 0,
-        "name": "Data Tech Lead (Demo)",
-        "email": "lead@healthlake.ai",
-        "company": "Healthcare Payer Analytics",
+        "name": "HealthLake Workspace",
+        "email": "workspace@healthlake.local",
+        "company": "Healthcare Payer Studio",
         "created_at": datetime.now().strftime("%Y-%m-%d"),
     }
+    st.session_state.current_user = user
     ensure_facets_loaded()
     if st.session_state.etl_result is None:
         st.session_state.etl_result = run_medallion_etl(st.session_state.facets_tables)
+    return user
+
+
+def enter_demo_workspace() -> None:
+    init_workspace_session()
     st.session_state.page = "App"
     st.rerun()
 
 
 def marketing_homepage() -> None:
+    render_top_brand_bar("mkt")
     st.markdown(
         """
-        <div class="hero-card">
-            <div class="hero-title">HealthLake-Payer-ETL-Governance</div>
-            <div class="hero-subtitle">
-                Enterprise Healthcare Payer Data Engineering, Governance, STTM & ETL Technical Analysis Platform.
-                Built for Facets Claims/Member/Provider profiling, Medallion (Bronze-Silver-Gold) ETL pipelines,
-                Source-to-Target Mapping (STTM), Data Quality gates, DuckDB SQL, and AI-assisted analytics.
+        <div class="cv-hero-banner">
+            <div class="cv-hero-eyebrow">Healthcare Payer Data Engineering &amp; Governance</div>
+            <h1 class="cv-hero-title">HealthLake-Payer-ETL-Governance</h1>
+            <p class="cv-hero-subtitle">
+                Enterprise Healthcare Payer Data Engineering, Governance, STTM &amp; ETL Technical Analysis Platform.
+                Built for Trizetto Facets Claims, Member &amp; Provider profiling, Medallion (Bronze &rarr; Silver &rarr; Gold)
+                ETL pipelines, Source-to-Target Mapping (STTM), Data Quality gates, DuckDB SQL, and AI analytics.
+            </p>
+            <div class="cv-hero-metrics">
+                <span class="cv-hero-chip">Facets 5-Table Model</span>
+                <span class="cv-hero-chip">8-Rule Payer DQ Gates</span>
+                <span class="cv-hero-chip">Bronze &rarr; Silver &rarr; Gold</span>
+                <span class="cv-hero-chip">DuckDB OLAP Workbench</span>
             </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    c1, c2, c3 = st.columns([1.2, 1, 1])
+    c1, c2 = st.columns([1.3, 1])
     with c1:
-        if st.button("Launch Live Demo Workspace (Facets + ETL)", type="primary", use_container_width=True):
+        if st.button("Open HealthLake Studio (Facets + ETL)", type="primary", use_container_width=True):
             enter_demo_workspace()
     with c2:
-        if st.button("Sign In / Create Account", use_container_width=True):
-            st.session_state.page = "Auth"
-            st.rerun()
-    with c3:
         if st.button("Architecture Overview", use_container_width=True):
             st.session_state.page = "Product"
             st.rerun()
 
+    st.markdown(
+        """
+        <div class="cv-trust-bar">
+            <span class="cv-trust-label">Standards &amp; Platforms</span>
+            <div class="cv-trust-items">
+                <span class="cv-trust-item">Trizetto Facets</span>
+                <span class="cv-trust-item">Medallion Lakehouse</span>
+                <span class="cv-trust-item">EDI 835 CARC / RARC</span>
+                <span class="cv-trust-item">DuckDB SQL</span>
+                <span class="cv-trust-item">Informatica &amp; Ab Initio STTM</span>
+                <span class="cv-trust-item">NPI &amp; ICD-10 Compliance</span>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
     st.markdown("### Enterprise Capabilities Aligned to Healthcare Payer Data Leadership")
     col1, col2, col3 = st.columns(3)
     with col1:
-        st.markdown(
-            """<div class="glass-card"><b>1. Facets Data Profiling & Scenario Analysis</b><br/>
-            Automated column profiling, 8-rule Payer DQ Scorecard (NPI, ICD-10, orphan keys), and edge-case
-            scenario detection (reversals, voids, denials, COB, duplicates) prior to functional specs.</div>""",
-            unsafe_allow_html=True,
+        render_feature_card(
+            "01",
+            "Profiling & DQ",
+            "Facets Data Profiling & Scenario Analysis",
+            "Automated column profiling, 8-rule Payer DQ Scorecard (NPI, ICD-10, orphan keys), and edge-case "
+            "scenario detection (reversals, voids, denials, COB, duplicates) prior to functional specs.",
+            ["Column Profiler", "8-Rule DQ", "Scenario Analyzer"],
         )
     with col2:
-        st.markdown(
-            """<div class="glass-card"><b>2. Medallion ETL & STTM Spec Studio</b><br/>
-            Live Bronze &rarr; Silver &rarr; Gold ETL runner with DQ quarantine routing, interactive Sankey lineage,
-            Informatica/Ab Initio pattern STTM matrix, and 1-click Markdown/CSV spec export.</div>""",
-            unsafe_allow_html=True,
+        render_feature_card(
+            "02",
+            "Medallion ETL",
+            "Medallion ETL & STTM Spec Studio",
+            "Live Bronze to Silver to Gold ETL runner with DQ quarantine routing, interactive Sankey lineage, "
+            "Informatica/Ab Initio pattern STTM matrix, and 1-click Markdown/CSV spec export.",
+            ["Bronze-Silver-Gold", "Sankey Lineage", "STTM Export"],
         )
     with col3:
-        st.markdown(
-            """<div class="glass-card"><b>3. Governance, Releases & DuckDB SQL</b><br/>
-            Initiative-to-Feature release breakdown, RAID log, ETL design quality checklist,
-            Facets glossary, multi-table SQL workbench, and AI natural-language analytics.</div>""",
-            unsafe_allow_html=True,
+        render_feature_card(
+            "03",
+            "Governance & SQL",
+            "Governance, Releases & DuckDB SQL",
+            "Initiative-to-Feature release breakdown, RAID log, ETL design quality checklist, "
+            "Facets glossary, multi-table SQL workbench, and AI natural-language analytics.",
+            ["RAID & Releases", "DuckDB SQL", "AI Analytics"],
         )
 
 
 def product_overview_page() -> None:
-    st.subheader("Platform Architecture: Facets to Medallion Gold Marts")
-    st.markdown(
-        """
-        1. **Source Extraction (Facets OLTP)**: `CMC_CLCL_CLAIM`, `CMC_CDML_CL_LINE`, `CMC_MEME_MEMBER`, `CMC_PRPR_PROVIDER`, `CMC_GRGR_GROUP`.
-        2. **Bronze Layer**: Immutable raw landing with `_batch_id`, `_ingest_ts`, `_source_system`.
-        3. **Silver Layer + DQ Quarantine**: Deduplication on `(CLCL_ID, CDML_SEQ_NO)`, date-order checks, NPI/ICD-10 validation, and error routing to `ERR_CLAIM_LINES` / `ERR_CLAIMS`.
-        4. **Gold Analytical Marts**: Conformed `GLD_FCT_CLAIMS_MART` and `GLD_AGG_PAYER_LOB_KPI` powered by DuckDB SQL.
-        5. **Governance & Technical Specs**: STTM matrix, release/feature tracking, RAID log, and ETL code/design checklist.
-        """
+    render_top_brand_bar("prod")
+    render_page_banner(
+        "Architecture Overview",
+        "Platform Architecture",
+        "Facets OLTP to Medallion Gold Analytical Marts",
+        "End-to-end governed payer data pipeline from Trizetto Facets extraction through automated DQ quarantine and Gold BI marts.",
     )
+    stages = [
+        ("01", "Source Layer", "Source Extraction (Facets OLTP)", "Ingests CMC_CLCL_CLAIM, CMC_CDML_CL_LINE, CMC_MEME_MEMBER, CMC_PRPR_PROVIDER, and CMC_GRGR_GROUP.", ["Facets", "Claims & Lines", "Members & Providers"]),
+        ("02", "Bronze Layer", "Immutable Raw Landing", "Captures raw payer extracts with deterministic _batch_id, _ingest_ts, and _source_system audit columns.", ["Audit Lineage", "Batch Tracking", "Immutable Raw"]),
+        ("03", "Silver + DQ", "Cleansing & Error Quarantine", "Deduplicates (CLCL_ID, CDML_SEQ_NO), validates dates/NPI/ICD-10, and routes failures to ERR_CLAIM_LINES / ERR_CLAIMS.", ["Deduplication", "DQ Quarantine", "8 Payer Rules"]),
+        ("04", "Gold Marts", "Conformed Analytical Marts", "Builds GLD_FCT_CLAIMS_MART and GLD_AGG_PAYER_LOB_KPI powered by DuckDB SQL for payer KPIs and CARC denials.", ["DuckDB OLAP", "LOB Financials", "CARC Analytics"]),
+        ("05", "Governance", "STTM, Releases & RAID Control", "Manages Source-to-Target Mapping specs, Release 1.0–2.0 breakdown, RAID tracking, and ETL code review gates.", ["STTM Matrix", "RAID Log", "ETL Checklist"]),
+        ("06", "AI Studio", "Natural-Language & SQL Copilot", "Interactive chat and sql: execution across uploaded CSVs and Facets tables via Local, Ollama, or OpenAI.", ["Local Free", "Ollama", "OpenAI"]),
+    ]
+    row1 = st.columns(3)
+    for col, stage in zip(row1, stages[:3]):
+        with col:
+            render_feature_card(*stage)
+    row2 = st.columns(3)
+    for col, stage in zip(row2, stages[3:]):
+        with col:
+            render_feature_card(*stage)
+
     b1, b2 = st.columns(2)
     with b1:
-        if st.button("Launch Live Demo Workspace", type="primary", use_container_width=True):
+        if st.button("Open HealthLake Studio", type="primary", use_container_width=True):
             enter_demo_workspace()
     with b2:
         if st.button("Back to Home", use_container_width=True):
             st.session_state.page = "Marketing"
             st.rerun()
-
-
-def auth_page() -> None:
-    st.subheader("Sign in to HealthLake-Payer-ETL-Governance")
-    tab_login, tab_signup = st.tabs(["Login", "Create Account"])
-
-    with tab_login:
-        email = st.text_input("Email", key="login_email")
-        password = st.text_input("Password", type="password", key="login_password")
-        if st.button("Login", use_container_width=True):
-            ok, message, user = authenticate_user(email, password)
-            if ok and user:
-                st.session_state.current_user = user
-                ensure_facets_loaded()
-                st.success(message)
-                st.session_state.page = "App"
-                st.rerun()
-            else:
-                st.error(message)
-
-    with tab_signup:
-        name = st.text_input("Full Name", key="signup_name")
-        company = st.text_input("Company (optional)", key="signup_company")
-        email = st.text_input("Work Email", key="signup_email")
-        password = st.text_input("Password (min 8 chars)", type="password", key="signup_password")
-        if st.button("Create Account", use_container_width=True):
-            ok, message = create_user(name, email, password, company)
-            if ok:
-                st.success(message)
-            else:
-                st.error(message)
-
-    if st.button("Or Continue in Instant Demo Mode", use_container_width=True):
-        enter_demo_workspace()
 
 
 def download_csv_button(df: pd.DataFrame, label: str, file_name: str, key: str) -> None:
@@ -327,7 +380,13 @@ def download_csv_button(df: pd.DataFrame, label: str, file_name: str, key: str) 
 
 
 def render_executive_dashboard() -> None:
-    st.subheader("Executive Healthcare Payer & Data Health Dashboard")
+    render_page_banner(
+        "Executive Dashboard",
+        "Executive Telemetry",
+        "Executive Healthcare Payer & Data Health Dashboard",
+        "Live claim financial telemetry, EDI 835 CARC denial distribution, and Gold LOB KPI marts.",
+    )
+    theme_mode = st.session_state.get("theme_mode", "light")
     ensure_facets_loaded()
     if st.session_state.etl_result is None:
         st.session_state.etl_result = run_medallion_etl(st.session_state.facets_tables)
@@ -358,16 +417,15 @@ def render_executive_dashboard() -> None:
             x="LOB",
             y=["TOTAL_BILLED", "TOTAL_ALLOWED", "TOTAL_PAID"],
             barmode="group",
-            template="plotly_dark",
         )
-        st.plotly_chart(fig_lob, use_container_width=True)
+        st.plotly_chart(apply_certiva_plotly(fig_lob, theme_mode), use_container_width=True)
 
     with c2:
         st.markdown("#### Claim Status Distribution (Paid / Denied / Reversed / Pended)")
         sts_df = gold_fct.groupby("CLAIM_STATUS_DESC", as_index=False)["CLCL_ID"].nunique()
         sts_df.columns = ["Status", "Claims"]
-        fig_sts = px.pie(sts_df, names="Status", values="Claims", hole=0.45, template="plotly_dark")
-        st.plotly_chart(fig_sts, use_container_width=True)
+        fig_sts = px.pie(sts_df, names="Status", values="Claims", hole=0.45)
+        st.plotly_chart(apply_certiva_plotly(fig_sts, theme_mode), use_container_width=True)
 
     c3, c4 = st.columns(2)
     with c3:
@@ -375,7 +433,8 @@ def render_executive_dashboard() -> None:
         denied = gold_fct[gold_fct["CLAIM_STATUS_CD"] == "11"]
         carc_df = denied["CARC_CD"].replace("", "UNSPECIFIED").value_counts().reset_index()
         carc_df.columns = ["CARC Code", "Denied Lines"]
-        st.plotly_chart(px.bar(carc_df, x="CARC Code", y="Denied Lines", template="plotly_dark"), use_container_width=True)
+        fig_carc = px.bar(carc_df, x="CARC Code", y="Denied Lines")
+        st.plotly_chart(apply_certiva_plotly(fig_carc, theme_mode), use_container_width=True)
 
     with c4:
         st.markdown("#### Gold LOB & Network KPI Mart (`GLD_AGG_PAYER_LOB_KPI`)")
@@ -383,7 +442,12 @@ def render_executive_dashboard() -> None:
 
 
 def render_profiler_and_scenarios() -> None:
-    st.subheader("Data Profiler, DQ Scorecard & Scenario Analyzer")
+    render_page_banner(
+        "Data Profiler & Scenarios",
+        "Data Quality & Profiling",
+        "Data Profiler, DQ Scorecard & Scenario Analyzer",
+        "Column-level profiling, 8-rule payer referential integrity audit, and pre-spec edge-case scenario discovery.",
+    )
     ensure_facets_loaded()
 
     src_col1, src_col2 = st.columns([2, 1])
@@ -435,7 +499,14 @@ def render_profiler_and_scenarios() -> None:
 
 
 def render_medallion_etl() -> None:
-    st.subheader("Medallion ETL Pipeline (Bronze -> Silver -> Gold) & Data Lineage")
+    render_page_banner(
+        "Medallion ETL & Lineage",
+        "Medallion Pipeline",
+        "Medallion ETL Pipeline (Bronze -> Silver -> Gold) & Data Lineage",
+        "Run deterministic Facets-to-Gold lakehouse pipelines with DQ quarantine routing and live Sankey lineage.",
+    )
+    theme_mode = st.session_state.get("theme_mode", "light")
+    p = get_palette(theme_mode)
     ensure_facets_loaded()
 
     c1, c2 = st.columns([1, 3])
@@ -463,9 +534,10 @@ def render_medallion_etl() -> None:
     fig_sankey = go.Figure(
         data=[
             go.Sankey(
-                node=dict(
+                    node=dict(
                     pad=18,
                     thickness=22,
+                    line=dict(color=p["border_strong"], width=0.8),
                     label=[
                         "Facets OLTP Extract",
                         "Bronze Raw Landing",
@@ -474,11 +546,18 @@ def render_medallion_etl() -> None:
                         "Gold FCT_CLAIMS_MART",
                         "Gold AGG_PAYER_LOB_KPI",
                     ],
-                    color=["#38bdf8", "#818cf8", "#34d399", "#f87171", "#fbbf24", "#f59e0b"],
+                    color=["#0056D2", "#4338CA", "#16834A", "#C62828", "#0284C7", "#B7791F"],
                 ),
                 link=dict(
                     source=[0, 1, 1, 2, 2],
                     target=[1, 2, 3, 4, 5],
+                    color=[
+                        "rgba(0, 86, 210, 0.25)",
+                        "rgba(22, 131, 74, 0.28)",
+                        "rgba(198, 40, 40, 0.30)",
+                        "rgba(2, 132, 199, 0.28)",
+                        "rgba(183, 121, 31, 0.28)",
+                    ],
                     value=[
                         m["bronze_rows"],
                         m["silver_rows"],
@@ -490,7 +569,7 @@ def render_medallion_etl() -> None:
             )
         ]
     )
-    fig_sankey.update_layout(template="plotly_dark", height=320, margin=dict(l=10, r=10, t=20, b=10))
+    apply_certiva_plotly(fig_sankey, theme_mode, height=320)
     st.plotly_chart(fig_sankey, use_container_width=True)
 
     t1, t2, t3 = st.tabs(["Gold Analytical Marts", "DQ Quarantine / Error Tables", "ETL Run Audit Log"])
@@ -516,7 +595,12 @@ def render_medallion_etl() -> None:
 
 
 def render_sttm_studio() -> None:
-    st.subheader("Source-to-Target Mapping (STTM) & Technical Spec Studio")
+    render_page_banner(
+        "STTM & Spec Studio",
+        "Mapping & Specifications",
+        "Source-to-Target Mapping (STTM) & Technical Spec Studio",
+        "Author Informatica/Ab Initio transformation rules, SCD types, and export audit-ready Markdown/CSV specifications.",
+    )
     subject_filter = st.selectbox("Filter by Subject Area", ["All", "Claims", "Member", "Provider"])
     sttm_df = get_sttm_df(subject_filter)
     st.dataframe(sttm_df, use_container_width=True)
@@ -584,7 +668,12 @@ def render_sttm_studio() -> None:
 
 
 def render_sql_workbench() -> None:
-    st.subheader("Multi-Table DuckDB SQL Workbench (Facets + Gold Marts)")
+    render_page_banner(
+        "DuckDB SQL Workbench",
+        "OLAP Query Engine",
+        "Multi-Table DuckDB SQL Workbench (Facets + Gold Marts)",
+        "Execute analytical SQL across live Trizetto Facets source tables and conformed Medallion Gold marts.",
+    )
     ensure_facets_loaded()
     if st.session_state.etl_result is None:
         st.session_state.etl_result = run_medallion_etl(st.session_state.facets_tables)
@@ -612,7 +701,12 @@ def render_sql_workbench() -> None:
 
 
 def render_governance_hub() -> None:
-    st.subheader("Data Governance, Release Breakdown, RAID & Facets Glossary")
+    render_page_banner(
+        "Governance & Facets Glossary",
+        "Governance & Compliance",
+        "Data Governance, Release Breakdown, RAID & Facets Glossary",
+        "Manage initiative-to-feature release backlogs, RAID controls, ETL design quality gates, and Facets definitions.",
+    )
     t1, t2, t3, t4 = st.tabs(
         ["Initiatives & Releases", "RAID Log (Risks & Issues)", "ETL Quality Checklist", "Facets & Payer Glossary"]
     )
@@ -684,7 +778,13 @@ def render_governance_hub() -> None:
 
 
 def render_ai_assistant() -> None:
-    st.subheader("AI Data Assistant & Visual Explorer")
+    render_page_banner(
+        "AI Data Assistant",
+        "AI Analyst & Visuals",
+        "AI Data Assistant & Visual Explorer",
+        "Run natural-language inquiries, sql: commands, and distribution visuals over active Facets or uploaded datasets.",
+    )
+    theme_mode = st.session_state.get("theme_mode", "light")
     ensure_facets_loaded()
     user = st.session_state.current_user
 
@@ -737,19 +837,38 @@ def render_ai_assistant() -> None:
         num_cols = df.select_dtypes(include="number").columns.tolist()
         if num_cols:
             col_x = st.selectbox("Distribution Column", num_cols)
-            st.plotly_chart(px.histogram(df, x=col_x, template="plotly_dark"), use_container_width=True)
+            fig_hist = px.histogram(df, x=col_x)
+            st.plotly_chart(apply_certiva_plotly(fig_hist, theme_mode), use_container_width=True)
 
 
 def app_dashboard() -> None:
     user = st.session_state.current_user
     if not user:
-        st.warning("Please login or launch Demo Mode.")
-        st.session_state.page = "Auth"
-        st.rerun()
+        user = init_workspace_session()
 
+    safe_name = html.escape(str(user["name"]))
+    safe_company = html.escape(str(user.get("company") or "Healthcare Payer Studio"))
+    initials = "".join(part[0].upper() for part in str(user["name"]).split()[:2]) or "HL"
     with st.sidebar:
-        st.markdown(f"### {user['name']}")
-        st.caption(user.get("company") or "Healthcare Payer Studio")
+        st.markdown(
+            f"""
+            <div class="cv-sidebar-brand">
+                {CERTIVA_LOGO_SVG}
+                <div>
+                    <div style="font-family:var(--cv-font-heading);font-size:17px;font-weight:800;line-height:1.1;color:var(--cv-text-primary);">HealthLake</div>
+                    <div style="font-size:10.5px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--cv-primary);">Payer ETL Studio</div>
+                </div>
+            </div>
+            <div class="cv-user-card">
+                <div class="cv-user-avatar">{html.escape(initials)}</div>
+                <div>
+                    <div class="cv-user-name">{safe_name}</div>
+                    <div class="cv-user-role">{safe_company}</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
         nav = st.radio(
             "Studio Navigation",
             [
@@ -762,6 +881,15 @@ def app_dashboard() -> None:
                 "AI Data Assistant",
             ],
         )
+        st.divider()
+        st.markdown("### Appearance")
+        is_dark = st.session_state.get("theme_mode", "light") == "dark"
+        dark_enabled = st.toggle("Certivva Dark Mode", value=is_dark, key="sidebar_theme_toggle")
+        next_mode = "dark" if dark_enabled else "light"
+        if next_mode != st.session_state.theme_mode:
+            st.session_state.theme_mode = next_mode
+            st.rerun()
+
         st.divider()
         st.markdown("### AI Engine")
         st.session_state.ai_provider = st.selectbox(
@@ -779,8 +907,7 @@ def app_dashboard() -> None:
             else:
                 st.warning("Ollama offline — auto-fallback to Local (Free).")
 
-        if st.button("Exit to Home", use_container_width=True):
-            st.session_state.current_user = None
+        if st.button("Back to Overview", use_container_width=True):
             st.session_state.page = "Marketing"
             st.rerun()
 
@@ -808,8 +935,6 @@ def main() -> None:
         marketing_homepage()
     elif page == "Product":
         product_overview_page()
-    elif page == "Auth":
-        auth_page()
     else:
         app_dashboard()
 

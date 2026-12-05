@@ -59,7 +59,7 @@ It models real-world **Trizetto Facets** healthcare payer data workflows (`CMC_C
 
 ```powershell
 .\venv\Scripts\python.exe -m unittest discover -s tests
-.\venv\Scripts\streamlit.exe run app.py
+.\venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Click **"Launch Live Demo Workspace (Facets + ETL)"** on the landing page to explore the full Healthcare Payer Studio immediately.
+Click **"Open HealthLake Studio (Facets + ETL)"** on the landing page to enter the full Healthcare Payer Studio directly.
